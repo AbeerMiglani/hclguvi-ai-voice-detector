@@ -1,0 +1,251 @@
+import { useState, useRef } from "react"
+import { Mic, Upload, Play, Square, AlertTriangle, CheckCircle, Loader, Zap } from "lucide-react"
+
+export function VoiceScanner() {
+  const [isRecording, setIsRecording] = useState(false)
+  const [audioUrl, setAudioUrl] = useState(null)
+  const [audioBlob, setAudioBlob] = useState(null)
+  const [file, setFile] = useState(null)
+  const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
+
+  const mediaRecorderRef = useRef(null)
+  const chunksRef = useRef([])
+
+  // --- Recording Logic ---
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      mediaRecorderRef.current = new MediaRecorder(stream)
+      chunksRef.current = []
+
+      mediaRecorderRef.current.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          chunksRef.current.push(e.data)
+        }
+      }
+
+      mediaRecorderRef.current.onstop = () => {
+        if (!chunksRef.current || chunksRef.current.length === 0) {
+          console.error("No audio chunks available.")
+          return
+        }
+        const blob = new Blob(chunksRef.current, { type: "audio/mp3" })
+        const url = URL.createObjectURL(blob)
+        setAudioBlob(blob)
+        setAudioUrl(url)
+        setFile(null) // Clear file if recording
+        setResult(null)
+      }
+
+      mediaRecorderRef.current.start()
+      setIsRecording(true)
+      setError(null)
+    } catch (err) {
+      console.error(err)
+      setError("Microphone access denied or not supported.")
+    }
+  }
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      // Small delay to ensure last chunk is captured
+      setTimeout(() => {
+        if (mediaRecorderRef.current.state === "recording") {
+          mediaRecorderRef.current.stop()
+          setIsRecording(false)
+          // Stop all tracks
+          if (mediaRecorderRef.current.stream) {
+            mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop())
+          }
+        }
+      }, 500)
+    }
+  }
+
+  // --- File Upload Logic ---
+  const handleFileUpload = (e) => {
+    const selectedFile = e.target.files[0]
+    if (selectedFile) {
+      setFile(selectedFile)
+      setAudioBlob(null) // Clear recording if file selected
+      setAudioUrl(URL.createObjectURL(selectedFile))
+      setResult(null)
+      setError(null)
+    }
+  }
+
+  // --- Analysis Logic ---
+  const handleAnalyze = async () => {
+    if (!audioBlob && !file) return
+
+    setIsAnalyzing(true)
+    setError(null)
+    setResult(null)
+
+    const formData = new FormData()
+    if (file) {
+      formData.append("file", file)
+    } else if (audioBlob) {
+      formData.append("file", audioBlob, "recording.mp3")
+    }
+
+    try {
+      const response = await fetch("http://localhost:8000/detect", {
+        method: "POST",
+        body: formData,
+      })
+
+      if (!response.ok) {
+        throw new Error("Analysis failed. Ensure backend is running.")
+      }
+
+      const data = await response.json()
+      setResult(data)
+    } catch (err) {
+      console.error(err)
+      setError(err.message)
+    } finally {
+      setIsAnalyzing(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Input Section */}
+      <div className="grid md:grid-cols-2 gap-4">
+        {/* Record Card */}
+        <div className={`p-6 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-4 transition-colors ${isRecording ? "border-red-500 bg-red-500/5" : "border-border bg-card"}`}>
+          <div className={`p-4 rounded-full ${isRecording ? "bg-red-500 animate-pulse" : "bg-primary/20"}`}>
+            <Mic className={`h-8 w-8 ${isRecording ? "text-white" : "text-primary"}`} />
+          </div>
+          <div className="text-center">
+            <h3 className="font-semibold">Record Voice</h3>
+            <p className="text-xs text-muted-foreground">Speak clearly for 10-30 seconds</p>
+          </div>
+          {!isRecording ? (
+            <button
+              onClick={startRecording}
+              className="px-6 py-2 rounded-full bg-primary text-primary-foreground font-bold hover:bg-primary/90"
+            >
+              Start Recording
+            </button>
+          ) : (
+            <button
+              onClick={stopRecording}
+              className="px-6 py-2 rounded-full bg-red-500 text-white font-bold hover:bg-red-600"
+            >
+              Stop Recording
+            </button>
+          )}
+        </div>
+
+        {/* Upload Card */}
+        <div className="p-6 rounded-xl border-2 border-dashed border-border bg-card flex flex-col items-center justify-center gap-4">
+          <div className="p-4 rounded-full bg-muted">
+            <Upload className="h-8 w-8 text-muted-foreground" />
+          </div>
+          <div className="text-center">
+            <h3 className="font-semibold">Upload Audio</h3>
+            <p className="text-xs text-muted-foreground">MP3, WAV, M4A up to 10MB</p>
+          </div>
+          <input
+            type="file"
+            accept="audio/*"
+            onChange={handleFileUpload}
+            className="hidden"
+            id="audio-upload"
+          />
+          <label
+            htmlFor="audio-upload"
+            className="px-6 py-2 rounded-full border border-primary text-primary font-bold hover:bg-primary/10 cursor-pointer"
+          >
+            Select File
+          </label>
+        </div>
+      </div>
+
+      {/* Preview & Action Section */}
+      {(audioUrl || file) && (
+        <div className="p-4 rounded-lg bg-card border border-border flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-primary/20 rounded-lg">
+              <Mic className="h-6 w-6 text-primary" />
+            </div>
+            <div>
+              <p className="text-sm font-bold">{file ? file.name : "Recorded Audio"}</p>
+              <p className="text-xs text-muted-foreground">Ready for analysis</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <audio src={audioUrl} controls className="h-8 w-32 md:w-48" />
+            <button
+              onClick={handleAnalyze}
+              disabled={isAnalyzing}
+              className="px-6 py-2 rounded-lg bg-primary text-primary-foreground font-bold hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
+            >
+              {isAnalyzing ? (
+                <>
+                  <Loader className="h-4 w-4 animate-spin" /> Analyzing...
+                </>
+              ) : (
+                <>
+                  <Zap className="h-4 w-4" /> Analyze
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Error Message */}
+      {error && (
+        <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/50 flex items-center gap-3 text-red-500">
+          <AlertTriangle className="h-5 w-5" />
+          <p className="text-sm">{error}</p>
+        </div>
+      )}
+
+      {/* Results Section */}
+      {result && (
+        <div className={`p-6 rounded-xl border-l-4 ${result.is_ai ? "bg-red-500/10 border-red-500" : "bg-green-500/10 border-green-500"}`}>
+          <div className="flex items-start gap-4">
+            <div className={`p-3 rounded-full ${result.is_ai ? "bg-red-500/20 text-red-500" : "bg-green-500/20 text-green-500"}`}>
+              {result.is_ai ? <AlertTriangle className="h-8 w-8" /> : <CheckCircle className="h-8 w-8" />}
+            </div>
+            <div>
+              <h3 className={`text-xl font-bold ${result.is_ai ? "text-red-500" : "text-green-500"}`}>
+                {result.is_ai ? "AI-GENERATED VOICE DETECTED" : "HUMAN VOICE DETECTED"}
+              </h3>
+              <p className="text-sm text-foreground/80 mt-1">
+                Confidence Score: <span className="font-mono font-bold">{(result.confidence * 100).toFixed(1)}%</span>
+              </p>
+
+              {/* Gemini Explanation */}
+              {result.explanation && (
+                <div className="mt-4 p-4 bg-background/80 rounded-lg border border-border">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Zap className="h-4 w-4 text-yellow-500" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Gemini Analysis</span>
+                  </div>
+                  <p className="text-sm italic text-foreground/90">"{result.explanation}"</p>
+                </div>
+              )}
+
+              {result.details && (
+                <div className="mt-4 p-3 bg-background/50 rounded-lg text-xs font-mono">
+                  <p className="font-bold opacity-70">Technical Details:</p>
+                  <pre className="mt-1 whitespace-pre-wrap opacity-50">
+                    {JSON.stringify(result.details, null, 2)}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
