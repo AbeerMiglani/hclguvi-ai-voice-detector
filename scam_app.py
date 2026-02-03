@@ -25,7 +25,8 @@ if "threat_level" not in st.session_state:
 
 def analyze_with_ollama(new_text, history):
     """Sends text + history to Local Ollama instance."""
-    if not new_text or len(new_text) < 2: return False, 0.0, 100.0, "Too short"
+    if not new_text or len(new_text) < 2:
+        return False, 0.0, 100.0, 0.0, "Too short"
     
     url = "http://localhost:11434/api/generate"
     
@@ -116,7 +117,7 @@ def perform_analysis_step():
     """Pop from queue and analyze."""
     while not st.session_state.audio_queue.empty():
         text = st.session_state.audio_queue.get()
-        if text.startswith("[API Error]"): 
+        if text.startswith("[API Error"):
             st.toast(text, icon="⚠️")
             continue
         

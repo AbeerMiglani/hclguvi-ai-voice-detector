@@ -1,11 +1,14 @@
-import { useState, useRef } from "react"
-import { Mic, Upload, Play, Square, AlertTriangle, CheckCircle, Loader, Zap } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Mic, Upload, AlertTriangle, CheckCircle, Loader, Zap } from "lucide-react"
+
+const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000"
 
 export function VoiceScanner() {
   const [isRecording, setIsRecording] = useState(false)
   const [audioUrl, setAudioUrl] = useState(null)
   const [audioBlob, setAudioBlob] = useState(null)
   const [file, setFile] = useState(null)
+  const [audioMimeType, setAudioMimeType] = useState("")
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
@@ -13,11 +16,35 @@ export function VoiceScanner() {
   const mediaRecorderRef = useRef(null)
   const chunksRef = useRef([])
 
+  useEffect(() => {
+    return () => {
+      if (audioUrl) {
+        URL.revokeObjectURL(audioUrl)
+      }
+    }
+  }, [audioUrl])
+
   // --- Recording Logic ---
   const startRecording = async () => {
     try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setError("Recording is not supported in this browser.")
+        return
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      mediaRecorderRef.current = new MediaRecorder(stream)
+      const preferredMimeTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+        "audio/mp4",
+      ]
+      const supportedMimeType = MediaRecorder.isTypeSupported
+        ? preferredMimeTypes.find((type) => MediaRecorder.isTypeSupported(type))
+        : null
+      const recorderOptions = supportedMimeType ? { mimeType: supportedMimeType } : undefined
+      mediaRecorderRef.current = new MediaRecorder(stream, recorderOptions)
       chunksRef.current = []
 
       mediaRecorderRef.current.ondataavailable = (e) => {
@@ -31,11 +58,13 @@ export function VoiceScanner() {
           console.error("No audio chunks available.")
           return
         }
-        const blob = new Blob(chunksRef.current, { type: "audio/mp3" })
+        const effectiveMimeType = mediaRecorderRef.current?.mimeType || supportedMimeType || "audio/webm"
+        const blob = new Blob(chunksRef.current, { type: effectiveMimeType })
         const url = URL.createObjectURL(blob)
         setAudioBlob(blob)
         setAudioUrl(url)
         setFile(null) // Clear file if recording
+        setAudioMimeType(blob.type || effectiveMimeType)
         setResult(null)
       }
 
@@ -71,9 +100,20 @@ export function VoiceScanner() {
       setFile(selectedFile)
       setAudioBlob(null) // Clear recording if file selected
       setAudioUrl(URL.createObjectURL(selectedFile))
+      setAudioMimeType(selectedFile.type || "")
       setResult(null)
       setError(null)
     }
+  }
+
+  // --- Helper ---
+  const blobToBase64 = (blob) => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onloadend = () => resolve(reader.result)
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
   }
 
   // --- Analysis Logic ---
@@ -84,28 +124,38 @@ export function VoiceScanner() {
     setError(null)
     setResult(null)
 
-    const formData = new FormData()
-    if (file) {
-      formData.append("file", file)
-    } else if (audioBlob) {
-      formData.append("file", audioBlob, "recording.mp3")
-    }
-
     try {
-      const response = await fetch("http://localhost:8000/detect", {
-        method: "POST",
-        body: formData,
-      })
-
-      if (!response.ok) {
-        throw new Error("Analysis failed. Ensure backend is running.")
+      let b64 = ""
+      if (file) {
+        b64 = await blobToBase64(file)
+      } else if (audioBlob) {
+        b64 = await blobToBase64(audioBlob)
       }
 
-      const data = await response.json()
+      const extension = file?.name?.includes(".") ? file.name.split(".").pop() : ""
+      const audioFormat = (audioMimeType || extension || "").trim()
+
+      const response = await fetch(`${API_BASE}/detect`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          audio_base64: b64,
+          audio_format: audioFormat,
+        }),
+      })
+
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        const detail = data?.detail || "Analysis failed. Ensure backend is running."
+        throw new Error(detail)
+      }
+
       setResult(data)
     } catch (err) {
       console.error(err)
-      setError(err.message)
+      setError(err?.message || "Analysis failed.")
     } finally {
       setIsAnalyzing(false)
     }
@@ -210,17 +260,17 @@ export function VoiceScanner() {
 
       {/* Results Section */}
       {result && (
-        <div className={`p-6 rounded-xl border-l-4 ${result.is_ai ? "bg-red-500/10 border-red-500" : "bg-green-500/10 border-green-500"}`}>
+        <div className={`p-6 rounded-xl border-l-4 ${result.classification === "AI-Generated" ? "bg-red-500/10 border-red-500" : "bg-green-500/10 border-green-500"}`}>
           <div className="flex items-start gap-4">
-            <div className={`p-3 rounded-full ${result.is_ai ? "bg-red-500/20 text-red-500" : "bg-green-500/20 text-green-500"}`}>
-              {result.is_ai ? <AlertTriangle className="h-8 w-8" /> : <CheckCircle className="h-8 w-8" />}
+            <div className={`p-3 rounded-full ${result.classification === "AI-Generated" ? "bg-red-500/20 text-red-500" : "bg-green-500/20 text-green-500"}`}>
+              {result.classification === "AI-Generated" ? <AlertTriangle className="h-8 w-8" /> : <CheckCircle className="h-8 w-8" />}
             </div>
             <div>
-              <h3 className={`text-xl font-bold ${result.is_ai ? "text-red-500" : "text-green-500"}`}>
-                {result.is_ai ? "AI-GENERATED VOICE DETECTED" : "HUMAN VOICE DETECTED"}
+              <h3 className={`text-xl font-bold ${result.classification === "AI-Generated" ? "text-red-500" : "text-green-500"}`}>
+                {result.classification === "AI-Generated" ? "AI-GENERATED VOICE DETECTED" : "HUMAN VOICE DETECTED"}
               </h3>
               <p className="text-sm text-foreground/80 mt-1">
-                Confidence Score: <span className="font-mono font-bold">{(result.confidence * 100).toFixed(1)}%</span>
+                Confidence Score: <span className="font-mono font-bold">{(result.confidence_score * 100).toFixed(1)}%</span>
               </p>
 
               {/* Gemini Explanation */}
@@ -231,15 +281,6 @@ export function VoiceScanner() {
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Gemini Analysis</span>
                   </div>
                   <p className="text-sm italic text-foreground/90">"{result.explanation}"</p>
-                </div>
-              )}
-
-              {result.details && (
-                <div className="mt-4 p-3 bg-background/50 rounded-lg text-xs font-mono">
-                  <p className="font-bold opacity-70">Technical Details:</p>
-                  <pre className="mt-1 whitespace-pre-wrap opacity-50">
-                    {JSON.stringify(result.details, null, 2)}
-                  </pre>
                 </div>
               )}
             </div>
