@@ -163,6 +163,7 @@ async def detect_voice(submission: VoiceSubmission, api_key: str = Depends(get_a
         
         return {
             "classification": classification,
+            "is_ai": result["is_ai"],
             "confidence_score": display_confidence,
             "explanation": result.get("explanation", "No explanation provided.")
         }
