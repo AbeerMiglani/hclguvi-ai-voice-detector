@@ -1,52 +1,29 @@
-# Deployment Guide
+# How to Deploy
 
-## 1. Prerequisites
-- A GitHub account.
-- A [Vercel](https://vercel.com/) account (for Frontend).
-- A [Render](https://render.com/) account (for Backend).
-- A [Google AI Studio](https://aistudio.google.com/) API Key.
+To keep your service running 24/7 for the evaluator:
 
-## 2. Push to GitHub
-Ensure this project is pushed to a GitHub repository.
-```bash
-git init
-git add .
-git commit -m "Initial commit"
-git branch -M main
-git remote add origin <your-repo-url>
-git push -u origin main
-```
+## Option 1: Render (Recommended, Free Tier)
+1. Push your code to GitHub.
+2. Sign up at [render.com](https://render.com).
+3. Click **New +** -> **Web Service**.
+4. Connect your repo.
+5. Settings:
+   - **Runtime**: Python 3
+   - **Build Command**: `pip install -r requirements.txt`
+   - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+6. **Environment Variables**:
+   Add these in the "Environment" tab:
+   - `UNDETECTABLE_API_KEY`: `ljqs7eWZYFtQhtgSxTOg228EoJ6O3j7P`
+   - `GEMINI_API_KEY`: (Your Gemini Key)
+   - `API_KEY`: `test-secret-key` (or change it to something else, but remember to use it in the evaluator form)
 
-## 3. Deploy Backend (Render)
-1.  Go to [Render Dashboard](https://dashboard.render.com/).
-2.  Click **New +** -> **Web Service**.
-3.  Connect your GitHub repository.
-4.  Settings:
-    *   **Root Directory**: `.` (leave empty or set to root)
-    *   **Runtime**: `Python 3`
-    *   **Build Command**: `pip install -r requirements.txt`
-    *   **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
-5.  **Environment Variables**:
-    *   Key: `GEMINI_API_KEY`
-    *   Value: `your_google_api_key`
-    *   Key: `PYTHON_VERSION`
-    *   Value: `3.10.0` (or higher)
-6.  Click **Deploy Web Service**.
-7.  Copy the URL (e.g., `https://ai-scam-protect.onrender.com`).
+## Option 2: Railway
+1. Sign up at [railway.app](https://railway.app).
+2. "New Project" -> Deploy from GitHub.
+3. Railway usually auto-detects Python.
+4. Go to **Variables** and add the keys listing above.
+5. It will generate a domain for you (e.g., `web-production-1234.up.railway.app`).
 
-## 4. Deploy Frontend (Vercel)
-1.  Go to [Vercel Dashboard](https://vercel.com/dashboard).
-2.  Click **Add New...** -> **Project**.
-3.  Import your GitHub repository.
-4.  **Framework Preset**: Vite
-5.  **Root Directory**: `frontend`
-6.  **Environment Variables**:
-    *   Key: `VITE_API_URL`
-    *   Value: `https://your-backend-app-name.onrender.com` (The URL you got from Render)
-7.  Click **Deploy**.
-
-## 5. Final Step: Verification
-- Open your Vercel URL.
-- Allow Microphone access.
-- Speak "I need you to buy 500 dollars in gift cards".
-- Watch the AI react!
+## Final Step
+Once deployed, copy the **URL** (e.g., `https://my-app.onrender.com/detect`) and paste it into the Endpoint Evaluator.
+Don't forget to use strict `x-api-key`!

@@ -1,9 +1,12 @@
-from fastapi import FastAPI, HTTPException, Body
+from fastapi import FastAPI, HTTPException, Security, Depends
+from fastapi.security import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 import base64
 import binascii
 import logging
 import uvicorn
+import os
 from backend.voice_analysis import VoiceDetector
 
 app = FastAPI(title="AI Deepfake Detector")
@@ -13,10 +16,40 @@ logger = logging.getLogger(__name__)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Authentication Schema
+API_KEY_NAME = "x-api-key"
+api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
+
+# Expect the API key to be set in environment variables
+EXPECTED_API_KEY = os.getenv("API_KEY", "test-secret-key")
+
+async def get_api_key(api_key: str = Security(api_key_header)):
+    if api_key != EXPECTED_API_KEY:
+        raise HTTPException(
+            status_code=403,
+            detail="Could not validate credentials",
+        )
+    return api_key
+
+# Input Schema
+class VoiceSubmission(BaseModel):
+    # The evaluator sends camelCase keys based on the error log
+    language: str
+    # alias handles 'audioFormat' from client mapping to 'audio_format'
+    audio_format: str = Field(..., alias="audioFormat")
+    # alias handles 'audioBase64'
+    audio_base64: str = Field(..., alias="audioBase64")
+    
+    class Config:
+        # Allow population by field name so we can also just send snake_case if needed
+        populate_by_name = True
+        # For Pydantic V1 compat (if installed):
+        allow_population_by_field_name = True
 
 # Initialize Detector
 try:
@@ -70,29 +103,15 @@ def health_check():
     return {"status": "ok", "app": "AI Deepfake Detector"}
 
 @app.post("/detect")
-async def detect_voice(request: dict = Body(...)):
+async def detect_voice(submission: VoiceSubmission, api_key: str = Depends(get_api_key)):
     if not detector:
         raise HTTPException(status_code=500, detail="Voice Detector not initialized")
     
     try:
-        # extraction logic
-        audio_format = request.get("audio_format") or request.get("audioFormat") or request.get("Audio Format")
+        # Extract data from Pydantic model
+        audio_format = submission.audio_format
+        b64_string = submission.audio_base64
         
-        # Find the base64 field dynamically
-        b64_string = None
-        for key, value in request.items():
-            # Look for keys containing 'base64' (case insensitive) or exactly 'audio_base64'
-            if "base64" in key.lower() or key == "audio_base64":
-                b64_string = value
-                break
-        
-        if not b64_string:
-             # Fallback: check for 'file' or just 'audio'
-             b64_string = request.get("audio") or request.get("file")
-             
-        if not b64_string:
-            raise HTTPException(status_code=400, detail=f"Missing audio data. keys received: {list(request.keys())}")
-
         # Decode Base64 to bytes
         # Handle data:audio/mp3;base64,... prefix if present
         b64_string, data_url_mime = _extract_data_url(str(b64_string).strip())
@@ -126,19 +145,10 @@ async def detect_voice(request: dict = Body(...)):
         filename = f"input_audio.{ext}" if ext else "input_audio"
         
         # Analyze
-        # Filename argument is mostly for logging now since we don't have a real filename
         result = detector.analyze_audio(content, filename=filename, content_type=content_type)
-        
-        # Format the response exactly as requested
-        # Undetectable AI returns 'confidence' as 0.0-1.0. 
-        # User complained about 0%. If undetectable returns 0.95 (AI), we show that.
-        # If it returns "Human", the score might be low (0.05).
-        # We need to ensure we pass the raw score.
         
         classification = "AI-Generated" if result["is_ai"] else "Human"
         
-        # Fix Score: result['confidence'] is "AI Probability" (0.0 to 1.0)
-        # If classification is Human, Confidence in that verdict is (1.0 - AI_Prob)
         ai_prob = result["confidence"]
         display_confidence = ai_prob if result["is_ai"] else (1.0 - ai_prob)
         
