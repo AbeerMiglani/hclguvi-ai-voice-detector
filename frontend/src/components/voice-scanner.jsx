@@ -139,8 +139,10 @@ export function VoiceScanner() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "x-api-key": "test-secret-key", // Use the dev key
         },
         body: JSON.stringify({
+          language: "en", // Default language
           audio_base64: b64,
           audio_format: audioFormat,
         }),

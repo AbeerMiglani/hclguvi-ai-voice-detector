@@ -130,6 +130,11 @@ async def detect_voice(submission: VoiceSubmission, api_key: str = Depends(get_a
             raise HTTPException(status_code=400, detail="Invalid base64 audio data.")
 
         normalized_format = _normalize_mime_type(audio_format) if audio_format else None
+        
+        # If user explicitly sends "Base64" as format, treat it as unknown/default
+        if normalized_format == "base64":
+            normalized_format = None
+
         content_type = normalized_format
         if normalized_format and "/" not in normalized_format:
             content_type = EXT_TO_MIME.get(normalized_format)
@@ -141,8 +146,12 @@ async def detect_voice(submission: VoiceSubmission, api_key: str = Depends(get_a
             ext = MIME_TO_EXT.get(content_type)
         elif normalized_format and "/" not in normalized_format:
             ext = normalized_format
+        
+        # Default to mp3 if extension is still unknown
+        if not ext:
+            ext = "mp3"
 
-        filename = f"input_audio.{ext}" if ext else "input_audio"
+        filename = f"input_audio.{ext}"
         
         # Analyze
         result = detector.analyze_audio(content, filename=filename, content_type=content_type)
